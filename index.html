@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kibera Girls Soccer Academy | Management Platform</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Oswald:wght@500;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        kgsa: {
+                            green: '#15803d',
+                            darkgreen: '#166534',
+                            gold: '#eab308',
+                            dark: '#111827',
+                            light: '#f9fafb'
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        heading: ['Oswald', 'sans-serif']
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom Styles */
+        body { -webkit-font-smoothing: antialiased; }
+        .fade-in { animation: fadeIn 0.4s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        
+        /* Toggle Switch CSS */
+        .toggle-checkbox:checked { right: 0; border-color: #15803d; }
+        .toggle-checkbox:checked + .toggle-label { background-color: #15803d; }
+        .toggle-checkbox { right: 4px; z-index: 1; border-color: #e5e7eb; transition: all 0.3s; }
+        .toggle-label { width: 3rem; height: 1.5rem; background-color: #e5e7eb; border-radius: 9999px; transition: all 0.3s; }
+        
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+
+        /* Loader */
+        .loader { border: 3px solid #f3f3f3; border-top: 3px solid #15803d; border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        #toast-container { position: fixed; bottom: 20px; right: 20px; z-index: 9999; }
+        .toast { background: #333; color: white; padding: 12px 24px; border-radius: 8px; margin-top: 10px; opacity: 0; transform: translateY(20px); transition: all 0.3s; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        .toast.show { opacity: 1; transform: translateY(0); }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans h-screen overflow-hidden">
+
+    <!-- Toast Notifications -->
+    <div id="toast-container"></div>
+
+    <!-- App Container -->
+    <div id="app" class="w-full h-full"></div>
+
+    <script>
+        /**
+         * INITIAL DATA & STATE MANAGEMENT
+         */
+        const DEFAULT_STATE = {
+            isPublished: false,
+            visibility: {
+                home: true, about: true, programs: true, gallery: true, news: true, 
+                staff: true, students: true, events: true, sponsors: true, donations: true, contact: true
+            },
+            content: {
+                home: { title: "Empowering Girls Through Education & Football", subtitle: "Building champions on the field and leaders in the community in Kibera.", heroImage: "" },
+                about: { mission: "To provide free, quality education and football training to girls in Kibera, empowering them to overcome poverty and achieve their dreams.", history: "Founded in 2006, KGSA started as a community football team and evolved into a full academy..." },
+                contact: { email: "info@kgsa.org", phone: "+254 700 000 000", address: "Kibera, Nairobi, Kenya" }
+            },
+            lists: {
+                gallery: [], // {id, image}
+                staff: [], // {id, name, role, image}
+                students: [], // {id, name, bio, image}
+                news: [], // {id, title, date, excerpt, image}
+                events: [], // {id, title, date, image}
+                sponsors: [] // {id, name, image}
+            }
+        };
+
+        let state = JSON.parse(localStorage.getItem('kgsa_state')) || DEFAULT_STATE;
+        
+        // Ensure state structure matches updates if loading old localstorage
+        if(!state.lists) state.lists = DEFAULT_STATE.lists;
+        if(!state.content.home) state.content.home = DEFAULT_STATE.content.home;
+
+        function saveState() {
+            try {
+                localStorage.setItem('kgsa_state', JSON.stringify(state));
+            } catch (e) {
+                if (e.name === 'QuotaExceededError') {
+                    showToast('Storage limit reached! Please delete some old images.', 'error');
+                }
+            }
+        }
+
+        /**
+         * IMAGE COMPRESSION TOOL
+         * Compresses uploaded images via canvas to save localStorage space.
+         */
+        function compressImage(file, callback) {
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = event => {
+                const img = new Image();
+                img.src = event.target.result;
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    const MAX_WIDTH = 800; // Limit width
+                    let scaleSize = 1;
+                    if (img.width > MAX_WIDTH) scaleSize = MAX_WIDTH / img.width;
+                    
+                    canvas.width = img.width * scaleSize;
+                    canvas.height = img.height * scaleSize;
+                    
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    
+                    // Compress to JPEG 70% quality
+                    callback(canvas.toDataURL('image/jpeg', 0.7));
+                }
+            }
+        }
+
+        /**
+         * UTILS
+         */
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = `toast ${type === 'error' ? 'bg-red-600' : 'bg-kgsa-darkgreen'}`;
+            toast.innerHTML = `<div class="flex items-center"><i class="fas ${type === 'error' ? 'fa-exclamation-circle' : 'fa-check-circle'} mr-2"></i> ${message}</div>`;
+            container.appendChild(toast);
+            
+            setTimeout(() => toast.classList.add('show'), 10);
+            setTimeout(() => {
+                toast.classList.remove('show');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        /**
+         * ROUTER & RENDERER
+         */
+        const appDiv = document.getElementById('app');
+
+        function render() {
+            const hash = window.location.hash;
+            
+            if (hash === '#admin') {
+                if (sessionStorage.getItem('kgsa_admin_auth') === 'true') {
+                    renderAdminDashboard();
+                } else {
+                    renderAdminLogin();
+                }
+            } else {
+                renderPublicSite(hash.replace('#', '') || 'home');
+            }
+        }
+
+        window.addEventListener('hashchange', render);
+        window.addEventListener('load', render);
+
+        /**
+         * ==========================================
+         * ADMIN VIEWS
+         * ==========================================
+         */
+
+        function renderAdminLogin() {
+            appDiv.innerHTML = `
+                <div class="min-h-screen flex items-center justify-center bg-gray-900">
+                    <div class="bg-white p-8 rounded-xl shadow-2xl w-full max-w-md fade-in">
+                        <div class="text-center mb-8">
+                            <div class="w-16 h-16 bg-kgsa-green text-white rounded-full flex items-center justify-center mx-auto text-3xl mb-4">
+                                <i class="fas fa-shield-alt"></i>
+                            </div>
+                            <h2 class="text-2xl font-bold text-gray-800">Admin Portal</h2>
+                            <p class="text-sm text-gray-500 mt-2">Kibera Girls Soccer Academy</p>
+                        </div>
+                        <form id="loginForm" class="space-y-6">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700">Admin Password</label>
+                                <input type="password" id="passwordInput" class="mt-1 block w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-kgsa-green focus:border-kgsa-green outline-none" placeholder="Enter admin123" required>
+                            </div>
+                            <button type="submit" class="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-kgsa-green hover:bg-kgsa-darkgreen focus:outline-none transition-colors">
+                                Secure Login
+                            </button>
+                        </form>
+                        <div class="mt-6 text-center">
+                            <a href="#" class="text-sm text-kgsa-green hover:underline"><i class="fas fa-arrow-left"></i> Back to Public Site</a>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            document.getElementById('loginForm').addEventListener('submit', (e) => {
+                e.preventDefault();
+                const pwd = document.getElementById('passwordInput').value;
+                if (pwd === 'admin123') { // Simple simulation for demonstration
+                    sessionStorage.setItem('kgsa_admin_auth', 'true');
+                    showToast('Login successful');
+                    renderAdminDashboard();
+                } else {
+                    showToast('Invalid password', 'error');
+                }
+            });
+        }
+
+        let currentAdminTab = 'overview';
+
+        function renderAdminDashboard() {
+            appDiv.innerHTML = `
+                <div class="flex h-screen bg-gray-100 fade-in">
+                    <!-- Sidebar -->
+                    <div class="w-64 bg-gray-900 text-white flex flex-col">
+                        <div class="p-5 border-b border-gray-800 flex items-center space-x-3">
+                            <i class="fas fa-futbol text-kgsa-green text-2xl"></i>
+                            <span class="font-bold text-lg leading-tight">KGSA<br><span class="text-xs font-normal text-gray-400">Admin Dashboard</span></span>
+                        </div>
+                        <nav class="flex-1 p-4 space-y-2 overflow-y-auto">
+                            ${['overview', 'visibility', 'content', 'media', 'lists'].map(tab => `
+                                <button onclick="switchAdminTab('${tab}')" class="w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors ${currentAdminTab === tab ? 'bg-kgsa-green text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'}">
+                                    <i class="fas ${getTabIcon(tab)} w-5 text-center"></i>
+                                    <span class="capitalize">${tab}</span>
+                                </button>
+                            `).join('')}
+                        </nav>
+                        <div class="p-4 border-t border-gray-800 space-y-3">
+                            <a href="#" target="_blank" class="w-full flex items-center justify-center space-x-2 px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-sm transition-colors text-white">
+                                <i class="fas fa-external-link-alt"></i> <span>View Live Site</span>
+                            </a>
+                            <button onclick="logoutAdmin()" class="w-full flex items-center justify-center space-x-2 px-4 py-2 bg-red-900/50 hover:bg-red-900 rounded-lg text-sm text-red-200 transition-colors">
+                                <i class="fas fa-sign-out-alt"></i> <span>Logout</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Main Content -->
+                    <div class="flex-1 flex flex-col overflow-hidden">
+                        <header class="bg-white border-b border-gray-200 h-16 flex items-center justify-between px-8">
+                            <h1 class="text-xl font-bold text-gray-800 capitalize">${currentAdminTab} Management</h1>
+                            
+                            <!-- Global Publish Toggle -->
+                            <div class="flex items-center space-x-4">
+                                <span class="text-sm font-medium ${state.isPublished ? 'text-kgsa-green' : 'text-gray-500'}">
+                                    ${state.isPublished ? '<i class="fas fa-globe text-kgsa-green mr-1"></i> Site is LIVE' : '<i class="fas fa-lock text-gray-400 mr-1"></i> Site is OFFLINE'}
+                                </span>
+                                <div class="relative inline-block w-12 mr-2 align-middle select-none transition duration-200 ease-in">
+                                    <input type="checkbox" id="globalPublishToggle" ${state.isPublished ? 'checked' : ''} class="toggle-checkbox absolute block w-6 h-6 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                                    <label for="globalPublishToggle" class="toggle-label block overflow-hidden h-6 rounded-full bg-gray-300 cursor-pointer"></label>
+                                </div>
+                            </div>
+                        </header>
+                        
+                        <main class="flex-1 overflow-y-auto p-8" id="adminContentArea">
+                            <!-- Injected by JS -->
+                        </main>
+                    </div>
+                </div>
+            `;
+
+            document.getElementById('globalPublishToggle').addEventListener('change', (e) => {
+                state.isPublished = e.target.checked;
+                saveState();
+                showToast(state.isPublished ? 'Website Published Successfully!' : 'Website is now Offline.', state.isPublished ? 'success' : 'error');
+                renderAdminDashboard(); // re-render to update header text
+            });
+
+            renderAdminTabContent();
+        }
+
+        function getTabIcon(tab) {
+            const icons = { overview: 'fa-chart-line', visibility: 'fa-eye', content: 'fa-edit', media: 'fa-images', lists: 'fa-list-alt' };
+            return icons[tab] || 'fa-circle';
+        }
+
+        function switchAdminTab(tab) {
+            currentAdminTab = tab;
+            renderAdminDashboard();
+        }
+
+        function logoutAdmin() {
+            sessionStorage.removeItem('kgsa_admin_auth');
+            window.location.hash = '#';
+        }
+
+        function renderAdminTabContent() {
+            const area = document.getElementById('adminContentArea');
+            if (currentAdminTab === 'overview') {
+                area.innerHTML = `
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                        <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+                            <h3 class="text-gray-500 text-sm font-medium">Public Status</h3>
+                            <p class="text-3xl font-bold mt-2 ${state.isPublished ? 'text-kgsa-green' : 'text-red-500'}">
+                                ${state.isPublished ? 'Online' : 'Offline'}
+                            </p>
+                        </div>
+                        <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+                            <h3 class="text-gray-500 text-sm font-medium">Active Pages</h3>
+                            <p class="text-3xl font-bold mt-2 text-gray-800">${Object.values(state.visibility).filter(v=>v).length}</p>
+                        </div>
+                        <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+                            <h3 class="text-gray-500 text-sm font-medium">Total Media Uploads</h3>
+                            <p class="text-3xl font-bold mt-2 text-gray-800">${state.lists.gallery.length + state.lists.staff.length + state.lists.students.length}</p>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-8 text-center">
+                        <img src="https://ui-avatars.com/api/?name=Admin&background=111827&color=fff" class="w-20 h-20 rounded-full mx-auto mb-4">
+                        <h2 class="text-2xl font-bold">Welcome to the Command Center</h2>
+                        <p class="text-gray-500 mt-2 max-w-lg mx-auto">Use the sidebar to control which pages are visible, edit text content directly, upload images from your device, and manage dynamic lists like staff and news.</p>
+                        <button onclick="switchAdminTab('content')" class="mt-6 px-6 py-2 bg-kgsa-green text-white rounded-lg hover:bg-kgsa-darkgreen transition">Start Editing Content</button>
+                    </div>
+                `;
+            } 
+            else if (currentAdminTab === 'visibility') {
+                let togglesHtml = Object.keys(state.visibility).map(key => `
+                    <div class="flex items-center justify-between p-4 border-b border-gray-100 last:border-0 hover:bg-gray-50">
+                        <div>
+                            <p class="font-medium text-gray-800 capitalize">${key} Page</p>
+                            <p class="text-xs text-gray-500">Enable or disable this section on the public site.</p>
+                        </div>
+                        <div class="relative inline-block w-12 align-middle select-none">
+                            <input type="checkbox" onchange="togglePageVis('${key}', this.checked)" ${state.visibility[key] ? 'checked' : ''} class="toggle-checkbox absolute block w-6 h-6 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                            <label class="toggle-label block overflow-hidden h-6 rounded-full bg-gray-300 cursor-pointer"></label>
+                        </div>
+                    </div>
+                `).join('');
+
+                area.innerHTML = `
+                    <div class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+                        <div class="px-6 py-4 border-b border-gray-200 bg-gray-50">
+                            <h2 class="font-bold text-gray-800">Public Page Visibility</h2>
+                        </div>
+                        <div class="p-2">
+                            ${togglesHtml}
+                        </div>
+                    </div>
+                `;
+            }
+            else if (currentAdminTab === 'content') {
+                area.innerHTML = `
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                        <!-- Home Content -->
+                        <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+                            <div class="px-6 py-4 border-b border-gray-200 bg-gray-50"><h2 class="font-bold text-gray-800">Homepage Text</h2></div>
+                            <div class="p-6 space-y-4">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">Hero Title</label><input type="text" id="hTitle" value="${state.content.home.title}" class="w-full px-3 py-2 border rounded focus:border-kgsa-green outline-none"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">Hero Subtitle</label><textarea id="hSub" class="w-full px-3 py-2 border rounded focus:border-kgsa-green outline-none" rows="3">${state.content.home.subtitle}</textarea></div>
+                                <button onclick="saveContent('home')" class="bg-gray-900 text-white px-4 py-2 rounded text-sm hover:bg-gray-800">Save Home Changes</button>
+                            </div>
+                        </div>
+                        
+                        <!-- About Content -->
+                        <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+                            <div class="px-6 py-4 border-b border-gray-200 bg-gray-50"><h2 class="font-bold text-gray-800">About Page Text</h2></div>
+                            <div class="p-6 space-y-4">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">Mission Statement</label><textarea id="aMiss" class="w-full px-3 py-2 border rounded focus:border-kgsa-green outline-none" rows="2">${state.content.about.mission}</textarea></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">Our History</label><textarea id="aHist" class="w-full px-3 py-2 border rounded focus:border-kgsa-green outline-none" rows="4">${state.content.about.history}</textarea></div>
+                                <button onclick="saveContent('about')" class="bg-gray-900 text-white px-4 py-2 rounded text-sm hover:bg-gray-800">Save About Changes</button>
+                            </div>
+                        </div>
+
+                        <!-- Contact Content -->
+                        <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+                            <div class="px-6 py-4 border-b border-gray-200 bg-gray-50"><h2 class="font-bold text-gray-800">Contact Details</h2></div>
+                            <div class="p-6 space-y-4">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">Email</label><input type="text" id="cEmail" value="${state.content.contact.email}" class="w-full px-3 py-2 border rounded outline-none"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">Phone</label><input type="text" id="cPhone" value="${state.content.contact.phone}" class="w-full px-3 py-2 border rounded outline-none"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">Address</label><input type="text" id="cAddr" value="${state.content.contact.address}" class="w-full px-3 py-2 border rounded outline-none"></div>
+                                <button onclick="saveContent('contact')" class="bg-gray-900 text-white px-4 py-2 rounded text-sm hover:bg-gray-800">Save Contact Info</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+            else if (currentAdminTab === 'media') {
+                area.innerHTML = `
+                    <div class="bg-white rounded-xl border border-gray-200 shadow-sm mb-8">
+                        <div class="px-6 py-4 border-b border-gray-200 bg-gray-50"><h2 class="font-bold text-gray-800">Homepage Hero Image</h2></div>
+                        <div class="p-6">
+                            ${state.content.home.heroImage ? `<img src="${state.content.home.heroImage}" class="h-48 w-full object-cover rounded mb-4">` : '<div class="h-48 w-full bg-gray-100 flex items-center justify-center rounded mb-4 text-gray-400">No Image Uploaded</div>'}
+                            <input type="file" id="heroUpload" accept="image/*" class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-kgsa-green file:text-white hover:file:bg-kgsa-darkgreen cursor-pointer">
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+                        <div class="px-6 py-4 border-b border-gray-200 bg-gray-50 flex justify-between items-center">
+                            <h2 class="font-bold text-gray-800">Public Gallery Images</h2>
+                            <div>
+                                <label for="galleryUploadBtn" class="bg-kgsa-green text-white px-4 py-2 rounded text-sm cursor-pointer hover:bg-kgsa-darkgreen transition"><i class="fas fa-plus"></i> Add Photo</label>
+                                <input type="file" id="galleryUploadBtn" accept="image/*" class="hidden" onchange="addGalleryImage(this)">
+                            </div>
+                        </div>
+                        <div class="p-6 grid grid-cols-2 md:grid-cols-4 gap-4">
+                            ${state.lists.gallery.map(img => `
+                                <div class="relative group rounded overflow-hidden shadow-sm border border-gray-200">
+                                    <img src="${img.image}" class="w-full h-32 object-cover">
+                                    <div class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                        <button onclick="deleteGalleryImage(${img.id})" class="text-white bg-red-600 p-2 rounded-full hover:bg-red-700"><i class="fas fa-trash"></i></button>
+                                    </div>
+                                </div>
+                            `).join('') || '<p class="col-span-4 text-center text-gray-500 py-8">No photos in gallery. Upload one to get started.</p>'}
+                        </div>
+                    </div>
+                `;
+
+                document.getElementById('heroUpload').addEventListener('change', function(e) {
+                    if(e.target.files[0]) {
+                        compressImage(e.target.files[0], (base64) => {
+                            state.content.home.heroImage = base64;
+                            saveState();
+                            showToast('Hero image updated');
+                            renderAdminTabContent();
+                        });
+                    }
+                });
+            }
+            else if (currentAdminTab === 'lists') {
+                area.innerHTML = `
+                    <!-- Staff/Coaches -->
+                    <div class="bg-white rounded-xl border border-gray-200 shadow-sm mb-8">
+                        <div class="px-6 py-4 border-b border-gray-200 bg-gray-50 flex justify-between items-center">
+                            <h2 class="font-bold text-gray-800">Staff & Coaches</h2>
+                        </div>
+                        <div class="p-6 border-b border-gray-100 bg-gray-50">
+                            <h3 class="text-sm font-bold mb-2">Add New Profile</h3>
+                            <div class="flex gap-4 items-end">
+                                <div class="flex-1"><label class="text-xs">Name</label><input type="text" id="sName" class="w-full p-2 border rounded"></div>
+                                <div class="flex-1"><label class="text-xs">Role</label><input type="text" id="sRole" class="w-full p-2 border rounded"></div>
+                                <div><label class="text-xs block mb-1">Photo</label><input type="file" id="sImg" accept="image/*" class="text-sm w-48"></div>
+                                <button onclick="addStaff()" class="bg-kgsa-green text-white px-4 py-2 rounded hover:bg-kgsa-darkgreen">Add</button>
+                            </div>
+                        </div>
+                        <div class="p-6">
+                            <ul class="space-y-3">
+                                ${state.lists.staff.map(s => `
+                                    <li class="flex items-center justify-between p-3 border border-gray-200 rounded">
+                                        <div class="flex items-center space-x-4">
+                                            <img src="${s.image}" class="w-10 h-10 rounded-full object-cover">
+                                            <div><p class="font-bold text-sm">${s.name}</p><p class="text-xs text-gray-500">${s.role}</p></div>
+                                        </div>
+                                        <button onclick="deleteList('staff', ${s.id})" class="text-red-500 hover:text-red-700 text-sm"><i class="fas fa-trash"></i></button>
+                                    </li>
+                                `).join('') || '<p class="text-gray-500 text-sm">No profiles added.</p>'}
+                            </ul>
+                        </div>
+                    </div>
+
+                    <!-- News/Announcements -->
+                    <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+                        <div class="px-6 py-4 border-b border-gray-200 bg-gray-50">
+                            <h2 class="font-bold text-gray-800">News & Announcements</h2>
+                        </div>
+                        <div class="p-6 border-b border-gray-100 bg-gray-50">
+                            <div class="space-y-3">
+                                <div><label class="text-xs">Headline</label><input type="text" id="nTitle" class="w-full p-2 border rounded"></div>
+                                <div><label class="text-xs">Excerpt</label><textarea id="nExc" class="w-full p-2 border rounded" rows="2"></textarea></div>
+                                <div class="flex items-center justify-between">
+                                    <div><label class="text-xs block mb-1">Thumbnail</label><input type="file" id="nImg" accept="image/*" class="text-sm"></div>
+                                    <button onclick="addNews()" class="bg-kgsa-green text-white px-4 py-2 rounded hover:bg-kgsa-darkgreen">Post News</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="p-6">
+                            <ul class="space-y-3">
+                                ${state.lists.news.map(n => `
+                                    <li class="flex items-center justify-between p-3 border border-gray-200 rounded">
+                                        <div><p class="font-bold text-sm">${n.title}</p><p class="text-xs text-gray-500">${n.date}</p></div>
+                                        <button onclick="deleteList('news', ${n.id})" class="text-red-500 hover:text-red-700 text-sm"><i class="fas fa-trash"></i></button>
+                                    </li>
+                                `).join('') || '<p class="text-gray-500 text-sm">No news added.</p>'}
+                            </ul>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+
+        // Admin Action Handlers
+        window.togglePageVis = (key, val) => {
+            state.visibility[key] = val;
+            saveState();
+            showToast(`${key} page is now ${val ? 'visible' : 'hidden'}`);
+        };
+
+        window.saveContent = (page) => {
+            if(page === 'home') {
+                state.content.home.title = document.getElementById('hTitle').value;
+                state.content.home.subtitle = document.getElementById('hSub').value;
+            } else if (page === 'about') {
+                state.content.about.mission = document.getElementById('aMiss').value;
+                state.content.about.history = document.getElementById('aHist').value;
+            } else if (page === 'contact') {
+                state.content.contact.email = document.getElementById('cEmail').value;
+                state.content.contact.phone = document.getElementById('cPhone').value;
+                state.content.contact.address = document.getElementById('cAddr').value;
+            }
+            saveState();
+            showToast('Text content saved successfully');
+        };
+
+        window.addGalleryImage = (input) => {
+            if(input.files[0]) {
+                compressImage(input.files[0], (base64) => {
+                    state.lists.gallery.unshift({ id: Date.now(), image: base64 });
+                    saveState();
+                    showToast('Photo added to gallery');
+                    renderAdminTabContent();
+                });
+            }
+        };
+
+        window.deleteGalleryImage = (id) => {
+            state.lists.gallery = state.lists.gallery.filter(i => i.id !== id);
+            saveState();
+            renderAdminTabContent();
+        };
+
+        window.addStaff = () => {
+            const name = document.getElementById('sName').value;
+            const role = document.getElementById('sRole').value;
+            const imgInput = document.getElementById('sImg');
+            if(!name || !role || !imgInput.files[0]) return showToast('Fill all fields and select an image', 'error');
+            
+            compressImage(imgInput.files[0], (base64) => {
+                state.lists.staff.push({ id: Date.now(), name, role, image: base64 });
+                saveState();
+                showToast('Profile added');
+                renderAdminTabContent();
+            });
+        };
+
+        window.addNews = () => {
+            const title = document.getElementById('nTitle').value;
+            const excerpt = document.getElementById('nExc').value;
+            const imgInput = document.getElementById('nImg');
+            if(!title || !excerpt) return showToast('Fill title and excerpt', 'error');
+            
+            const add = (base64) => {
+                const date = new Date().toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'});
+                state.lists.news.unshift({ id: Date.now(), title, excerpt, date, image: base64 });
+                saveState();
+                showToast('News published');
+                renderAdminTabContent();
+            };
+
+            if(imgInput.files[0]) compressImage(imgInput.files[0], add);
+            else add('https://via.placeholder.com/400x250?text=News');
+        };
+
+        window.deleteList = (listType, id) => {
+            state.lists[listType] = state.lists[listType].filter(i => i.id !== id);
+            saveState();
+            renderAdminTabContent();
+        };
+
+
+        /**
+         * ==========================================
+         * PUBLIC VIEWS
+         * ==========================================
+         */
+
+        function renderPublicSite(pageId) {
+            // Check publish status
+            if (!state.isPublished) {
+                appDiv.innerHTML = `
+                    <div class="h-screen w-full flex flex-col items-center justify-center bg-gray-50 p-6 text-center">
+                        <i class="fas fa-tools text-6xl text-gray-300 mb-6"></i>
+                        <h1 class="text-3xl font-bold text-gray-800 font-heading mb-2">Website Not Published</h1>
+                        <p class="text-gray-500 max-w-md">The Kibera Girls Soccer Academy portal is currently being updated. Please check back later.</p>
+                        <a href="#admin" class="mt-8 text-sm text-kgsa-green hover:underline">Admin Access</a>
+                    </div>
+                `;
+                return;
+            }
+
+            // Generate Nav Links dynamically based on visibility
+            const navLinks = [
+                { id: 'home', label: 'Home' },
+                { id: 'about', label: 'About Us' },
+                { id: 'programs', label: 'Programs' },
+                { id: 'staff', label: 'Our Team' },
+                { id: 'gallery', label: 'Gallery' },
+                { id: 'news', label: 'News' },
+                { id: 'contact', label: 'Contact' },
+                { id: 'donations', label: 'Donate', highlight: true }
+            ].filter(link => state.visibility[link.id]);
+
+            const navHtml = navLinks.map(link => 
+                link.highlight 
+                ? `<a href="#${link.id}" class="bg-kgsa-gold text-kgsa-dark px-6 py-2 rounded-full font-bold hover:bg-yellow-400 transition ml-4 uppercase text-sm tracking-wider">${link.label}</a>`
+                : `<a href="#${link.id}" class="text-white hover:text-kgsa-gold transition font-medium text-sm uppercase tracking-wide">${link.label}</a>`
+            ).join('');
+
+            // Render Shell
+            appDiv.innerHTML = `
+                <div class="min-h-screen flex flex-col font-sans bg-white">
+                    <!-- Top Bar -->
+                    <div class="bg-kgsa-darkgreen text-white text-xs py-2 px-6 flex justify-between items-center hidden md:flex">
+                        <div class="flex space-x-4">
+                            <span><i class="fas fa-envelope mr-1 text-kgsa-gold"></i> ${state.content.contact.email}</span>
+                            <span><i class="fas fa-phone mr-1 text-kgsa-gold"></i> ${state.content.contact.phone}</span>
+                        </div>
+                        <div class="flex space-x-4">
+                            <a href="#" class="hover:text-kgsa-gold"><i class="fab fa-facebook-f"></i></a>
+                            <a href="#" class="hover:text-kgsa-gold"><i class="fab fa-twitter"></i></a>
+                            <a href="#" class="hover:text-kgsa-gold"><i class="fab fa-instagram"></i></a>
+                        </div>
+                    </div>
+
+                    <!-- Header -->
+                    <header class="bg-kgsa-dark text-white sticky top-0 z-50 shadow-lg">
+                        <div class="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
+                            <a href="#home" class="flex items-center space-x-3 group">
+                                <div class="w-12 h-12 bg-white rounded-full flex items-center justify-center p-1 overflow-hidden group-hover:scale-105 transition">
+                                    <!-- Simple Logo placeholder, real platform would use img -->
+                                    <div class="w-full h-full bg-kgsa-green rounded-full flex items-center justify-center text-white font-bold font-heading text-xl">KGSA</div>
+                                </div>
+                                <div>
+                                    <h1 class="font-heading font-bold text-xl leading-none uppercase tracking-wider">Kibera Girls</h1>
+                                    <span class="text-xs text-kgsa-gold font-bold uppercase tracking-widest">Soccer Academy</span>
+                                </div>
+                            </a>
+                            <nav class="hidden lg:flex items-center space-x-6">
+                                ${navHtml}
+                            </nav>
+                            <!-- Mobile menu button ignored for brevity in static demo, but standard UI -->
+                            <button class="lg:hidden text-2xl"><i class="fas fa-bars"></i></button>
+                        </div>
+                    </header>
+
+                    <!-- Main Dynamic Content -->
+                    <main class="flex-grow fade-in">
+                        ${renderPublicPage(pageId)}
+                    </main>
+
+                    <!-- Footer -->
+                    <footer class="bg-kgsa-dark text-gray-300 py-12 border-t-4 border-kgsa-green">
+                        <div class="max-w-7xl mx-auto px-6 grid grid-cols-1 md:grid-cols-3 gap-8">
+                            <div>
+                                <h3 class="text-white font-heading font-bold text-xl mb-4 uppercase tracking-wider">About KGSA</h3>
+                                <p class="text-sm leading-relaxed">${state.content.about.mission.substring(0, 150)}...</p>
+                                <a href="#admin" class="inline-block mt-4 text-xs text-gray-600 hover:text-white transition"><i class="fas fa-lock"></i> Admin Login</a>
+                            </div>
+                            <div>
+                                <h3 class="text-white font-heading font-bold text-xl mb-4 uppercase tracking-wider">Quick Links</h3>
+                                <ul class="space-y-2 text-sm">
+                                    ${navLinks.map(l => `<li><a href="#${l.id}" class="hover:text-kgsa-gold transition"><i class="fas fa-chevron-right text-xs text-kgsa-green mr-2"></i>${l.label}</a></li>`).join('')}
+                                </ul>
+                            </div>
+                            <div>
+                                <h3 class="text-white font-heading font-bold text-xl mb-4 uppercase tracking-wider">Contact Us</h3>
+                                <ul class="space-y-3 text-sm">
+                                    <li class="flex items-start"><i class="fas fa-map-marker-alt mt-1 mr-3 text-kgsa-gold"></i> ${state.content.contact.address}</li>
+                                    <li class="flex items-center"><i class="fas fa-phone mr-3 text-kgsa-gold"></i> ${state.content.contact.phone}</li>
+                                    <li class="flex items-center"><i class="fas fa-envelope mr-3 text-kgsa-gold"></i> ${state.content.contact.email}</li>
+                                </ul>
+                            </div>
+                        </div>
+                        <div class="max-w-7xl mx-auto px-6 mt-12 pt-8 border-t border-gray-800 text-center text-sm text-gray-500">
+                            &copy; ${new Date().getFullYear()} Kibera Girls Soccer Academy. All Rights Reserved.
+                        </div>
+                    </footer>
+                </div>
+            `;
+        }
+
+        function renderPublicPage(pageId) {
+            // Check if page is enabled
+            if(pageId !== 'home' && !state.visibility[pageId]) {
+                return `<div class="py-20 text-center"><h2 class="text-2xl font-bold">Page Not Found or Disabled</h2></div>`;
+            }
+
+            switch(pageId) {
+                case 'home':
+                    return `
+                        <!-- Hero Section -->
+                        <div class="relative bg-kgsa-dark h-[600px] flex items-center justify-center overflow-hidden">
+                            ${state.content.home.heroImage 
+                                ? `<img src="${state.content.home.heroImage}" class="absolute inset-0 w-full h-full object-cover opacity-40">` 
+                                : `<div class="absolute inset-0 w-full h-full bg-gradient-to-r from-kgsa-darkgreen to-black opacity-80"></div>`
+                            }
+                            <div class="relative z-10 text-center px-6 max-w-4xl">
+                                <span class="inline-block py-1 px-3 bg-kgsa-gold text-kgsa-dark font-bold text-xs rounded-full mb-4 uppercase tracking-widest">Change The Game</span>
+                                <h1 class="text-4xl md:text-6xl font-heading font-bold text-white mb-6 uppercase tracking-tight leading-tight">${state.content.home.title}</h1>
+                                <p class="text-lg md:text-xl text-gray-200 mb-8 max-w-2xl mx-auto font-light">${state.content.home.subtitle}</p>
+                                <div class="flex flex-col sm:flex-row justify-center space-y-4 sm:space-y-0 sm:space-x-4">
+                                    ${state.visibility.programs ? `<a href="#programs" class="bg-kgsa-green text-white px-8 py-3 rounded font-bold hover:bg-kgsa-darkgreen transition uppercase text-sm tracking-wider">Explore Programs</a>` : ''}
+                                    ${state.visibility.donations ? `<a href="#donations" class="bg-transparent border-2 border-white text-white px-8 py-3 rounded font-bold hover:bg-white hover:text-kgsa-dark transition uppercase text-sm tracking-wider">Support Us</a>` : ''}
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Stats Banner -->
+                        <div class="bg-kgsa-green text-white py-12">
+                            <div class="max-w-7xl mx-auto px-6 grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
+                                <div><div class="text-4xl font-heading font-bold mb-2">200+</div><div class="text-sm uppercase tracking-wider opacity-80">Girls Educated</div></div>
+                                <div><div class="text-4xl font-heading font-bold mb-2">15+</div><div class="text-sm uppercase tracking-wider opacity-80">Years Active</div></div>
+                                <div><div class="text-4xl font-heading font-bold mb-2">3</div><div class="text-sm uppercase tracking-wider opacity-80">Championships</div></div>
+                                <div><div class="text-4xl font-heading font-bold mb-2">100%</div><div class="text-sm uppercase tracking-wider opacity-80">Commitment</div></div>
+                            </div>
+                        </div>
+
+                        <!-- Quick About -->
+                        ${state.visibility.about ? `
+                        <div class="py-20 bg-white">
+                            <div class="max-w-7xl mx-auto px-6 flex flex-col md:flex-row items-center gap-12">
+                                <div class="w-full md:w-1/2">
+                                    <h2 class="text-3xl font-heading font-bold mb-6 text-gray-800 uppercase">Who We Are</h2>
+                                    <div class="w-16 h-1 bg-kgsa-green mb-6"></div>
+                                    <p class="text-gray-600 mb-6 leading-relaxed">${state.content.about.mission}</p>
+                                    <a href="#about" class="text-kgsa-green font-bold hover:text-kgsa-darkgreen transition">Read Our Full Story &rarr;</a>
+                                </div>
+                                <div class="w-full md:w-1/2 grid grid-cols-2 gap-4">
+                                    <div class="h-48 bg-gray-200 rounded object-cover shadow-lg bg-[url('https://images.unsplash.com/photo-1518656247953-e91023ba11d9?auto=format&fit=crop&w=600&q=80')] bg-cover bg-center"></div>
+                                    <div class="h-48 bg-gray-200 rounded object-cover shadow-lg mt-8 bg-[url('https://images.unsplash.com/photo-1544256718-3bcf237f3974?auto=format&fit=crop&w=600&q=80')] bg-cover bg-center"></div>
+                                </div>
+                            </div>
+                        </div>` : ''}
+
+                        <!-- Recent News Preview -->
+                        ${state.visibility.news && state.lists.news.length > 0 ? `
+                        <div class="py-20 bg-gray-50 border-t border-gray-100">
+                            <div class="max-w-7xl mx-auto px-6">
+                                <div class="flex justify-between items-end mb-12">
+                                    <div>
+                                        <h2 class="text-3xl font-heading font-bold text-gray-800 uppercase">Latest Updates</h2>
+                                        <div class="w-16 h-1 bg-kgsa-green mt-4"></div>
+                                    </div>
+                                    <a href="#news" class="hidden md:block bg-gray-900 text-white px-6 py-2 rounded text-sm font-bold hover:bg-gray-800 transition">View All News</a>
+                                </div>
+                                <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+                                    ${state.lists.news.slice(0,3).map(n => `
+                                        <div class="bg-white rounded-lg overflow-hidden shadow-md hover:shadow-xl transition flex flex-col h-full border border-gray-100">
+                                            <div class="h-48 overflow-hidden"><img src="${n.image}" class="w-full h-full object-cover transition transform hover:scale-105 duration-500"></div>
+                                            <div class="p-6 flex-grow flex flex-col">
+                                                <span class="text-xs text-kgsa-green font-bold mb-2 uppercase tracking-wider">${n.date}</span>
+                                                <h3 class="font-bold text-lg text-gray-900 mb-3 line-clamp-2">${n.title}</h3>
+                                                <p class="text-gray-600 text-sm mb-4 flex-grow line-clamp-3">${n.excerpt}</p>
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+                        </div>` : ''}
+                    `;
+                
+                case 'about':
+                    return `
+                        <div class="bg-kgsa-dark py-16 text-center border-b border-gray-800">
+                            <h1 class="text-4xl font-heading font-bold text-white uppercase tracking-wider">About Us</h1>
+                            <div class="w-16 h-1 bg-kgsa-gold mx-auto mt-4"></div>
+                        </div>
+                        <div class="max-w-4xl mx-auto px-6 py-16">
+                            <div class="prose prose-lg text-gray-600 max-w-none">
+                                <h3 class="text-2xl font-bold text-gray-900 mb-4 font-heading uppercase">Our Mission</h3>
+                                <p class="mb-8 p-6 bg-green-50 border-l-4 border-kgsa-green rounded-r text-lg italic text-gray-800">${state.content.about.mission}</p>
+                                
+                                <h3 class="text-2xl font-bold text-gray-900 mb-4 font-heading uppercase mt-12">Our History</h3>
+                                <p class="whitespace-pre-line leading-relaxed">${state.content.about.history}</p>
+                            </div>
+                        </div>
+                    `;
+
+                case 'programs':
+                    return `
+                        <div class="bg-kgsa-dark py-16 text-center border-b border-gray-800">
+                            <h1 class="text-4xl font-heading font-bold text-white uppercase tracking-wider">Our Programs</h1>
+                            <div class="w-16 h-1 bg-kgsa-gold mx-auto mt-4"></div>
+                        </div>
+                        <div class="max-w-7xl mx-auto px-6 py-16 grid grid-cols-1 md:grid-cols-3 gap-8">
+                            <!-- Hardcoded for Demo of NGO structure -->
+                            <div class="bg-white p-8 rounded-xl shadow-lg border-t-4 border-kgsa-green text-center hover:-translate-y-2 transition duration-300">
+                                <div class="w-16 h-16 bg-green-100 text-kgsa-green rounded-full flex items-center justify-center mx-auto text-2xl mb-6"><i class="fas fa-book-open"></i></div>
+                                <h3 class="text-xl font-bold mb-4 font-heading uppercase">Education</h3>
+                                <p class="text-gray-600 text-sm leading-relaxed">Providing full secondary school education to girls from Kibera, ensuring they have the academic foundation needed for a brighter future.</p>
+                            </div>
+                            <div class="bg-white p-8 rounded-xl shadow-lg border-t-4 border-kgsa-gold text-center hover:-translate-y-2 transition duration-300">
+                                <div class="w-16 h-16 bg-yellow-100 text-kgsa-gold rounded-full flex items-center justify-center mx-auto text-2xl mb-6"><i class="fas fa-futbol"></i></div>
+                                <h3 class="text-xl font-bold mb-4 font-heading uppercase">Sports</h3>
+                                <p class="text-gray-600 text-sm leading-relaxed">Competitive and recreational football training that builds teamwork, physical health, discipline, and self-confidence on and off the pitch.</p>
+                            </div>
+                            <div class="bg-white p-8 rounded-xl shadow-lg border-t-4 border-gray-800 text-center hover:-translate-y-2 transition duration-300">
+                                <div class="w-16 h-16 bg-gray-100 text-gray-800 rounded-full flex items-center justify-center mx-auto text-2xl mb-6"><i class="fas fa-hands-helping"></i></div>
+                                <h3 class="text-xl font-bold mb-4 font-heading uppercase">Life Skills</h3>
+                                <p class="text-gray-600 text-sm leading-relaxed">Workshops on reproductive health, financial literacy, and leadership designed to empower young women to become community changemakers.</p>
+                            </div>
+                        </div>
+                    `;
+
+                case 'gallery':
+                    return `
+                        <div class="bg-kgsa-dark py-16 text-center border-b border-gray-800">
+                            <h1 class="text-4xl font-heading font-bold text-white uppercase tracking-wider">Photo Gallery</h1>
+                            <div class="w-16 h-1 bg-kgsa-gold mx-auto mt-4"></div>
+                        </div>
+                        <div class="max-w-7xl mx-auto px-6 py-16">
+                            ${state.lists.gallery.length === 0 ? '<p class="text-center text-gray-500 py-12">No images in gallery yet.</p>' : `
+                                <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                                    ${state.lists.gallery.map(img => `
+                                        <div class="aspect-square overflow-hidden rounded shadow-sm hover:shadow-md transition group relative cursor-pointer">
+                                            <img src="${img.image}" class="w-full h-full object-cover transition duration-500 group-hover:scale-110">
+                                            <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
+                                                <i class="fas fa-search-plus text-white text-2xl"></i>
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            `}
+                        </div>
+                    `;
+                
+                case 'staff':
+                    return `
+                        <div class="bg-kgsa-dark py-16 text-center border-b border-gray-800">
+                            <h1 class="text-4xl font-heading font-bold text-white uppercase tracking-wider">Our Team & Coaches</h1>
+                            <div class="w-16 h-1 bg-kgsa-gold mx-auto mt-4"></div>
+                        </div>
+                        <div class="max-w-7xl mx-auto px-6 py-16">
+                            ${state.lists.staff.length === 0 ? '<p class="text-center text-gray-500 py-12">Team profiles coming soon.</p>' : `
+                                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-8">
+                                    ${state.lists.staff.map(s => `
+                                        <div class="bg-white rounded-lg shadow-md overflow-hidden text-center group border border-gray-100">
+                                            <div class="h-64 overflow-hidden bg-gray-200">
+                                                <img src="${s.image}" class="w-full h-full object-cover transition duration-500 group-hover:scale-105">
+                                            </div>
+                                            <div class="p-6">
+                                                <h3 class="font-bold text-lg text-gray-900">${s.name}</h3>
+                                                <p class="text-kgsa-green text-sm font-medium uppercase tracking-wider mt-1">${s.role}</p>
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            `}
+                        </div>
+                    `;
+                
+                case 'news':
+                    return `
+                        <div class="bg-kgsa-dark py-16 text-center border-b border-gray-800">
+                            <h1 class="text-4xl font-heading font-bold text-white uppercase tracking-wider">Latest News</h1>
+                            <div class="w-16 h-1 bg-kgsa-gold mx-auto mt-4"></div>
+                        </div>
+                        <div class="max-w-5xl mx-auto px-6 py-16 space-y-10">
+                            ${state.lists.news.length === 0 ? '<p class="text-center text-gray-500 py-12">No news items published yet.</p>' : state.lists.news.map(n => `
+                                <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden flex flex-col md:flex-row hover:shadow-lg transition">
+                                    <div class="w-full md:w-1/3 h-48 md:h-auto"><img src="${n.image}" class="w-full h-full object-cover"></div>
+                                    <div class="p-8 w-full md:w-2/3 flex flex-col justify-center">
+                                        <span class="text-xs text-kgsa-green font-bold mb-2 uppercase tracking-wider"><i class="far fa-calendar-alt mr-1"></i> ${n.date}</span>
+                                        <h3 class="text-2xl font-bold text-gray-900 mb-3 font-heading uppercase">${n.title}</h3>
+                                        <p class="text-gray-600 mb-4">${n.excerpt}</p>
+                                        <div><button class="text-sm font-bold text-kgsa-dark hover:text-kgsa-green transition border-b-2 border-transparent hover:border-kgsa-green pb-1">Read Full Story &rarr;</button></div>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `;
+
+                case 'contact':
+                    return `
+                        <div class="bg-kgsa-dark py-16 text-center border-b border-gray-800">
+                            <h1 class="text-4xl font-heading font-bold text-white uppercase tracking-wider">Contact Us</h1>
+                            <div class="w-16 h-1 bg-kgsa-gold mx-auto mt-4"></div>
+                        </div>
+                        <div class="max-w-7xl mx-auto px-6 py-16 grid grid-cols-1 md:grid-cols-2 gap-12">
+                            <div>
+                                <h3 class="text-2xl font-bold text-gray-900 mb-6 font-heading uppercase">Get in Touch</h3>
+                                <p class="text-gray-600 mb-8">Whether you want to partner with us, volunteer, or just say hello, we'd love to hear from you.</p>
+                                
+                                <div class="space-y-6">
+                                    <div class="flex items-start">
+                                        <div class="w-12 h-12 bg-green-50 rounded-full flex items-center justify-center text-kgsa-green text-xl mr-4 shrink-0"><i class="fas fa-map-marker-alt"></i></div>
+                                        <div><h4 class="font-bold text-gray-900">Address</h4><p class="text-gray-600">${state.content.contact.address}</p></div>
+                                    </div>
+                                    <div class="flex items-start">
+                                        <div class="w-12 h-12 bg-green-50 rounded-full flex items-center justify-center text-kgsa-green text-xl mr-4 shrink-0"><i class="fas fa-phone"></i></div>
+                                        <div><h4 class="font-bold text-gray-900">Phone</h4><p class="text-gray-600">${state.content.contact.phone}</p></div>
+                                    </div>
+                                    <div class="flex items-start">
+                                        <div class="w-12 h-12 bg-green-50 rounded-full flex items-center justify-center text-kgsa-green text-xl mr-4 shrink-0"><i class="fas fa-envelope"></i></div>
+                                        <div><h4 class="font-bold text-gray-900">Email</h4><p class="text-gray-600">${state.content.contact.email}</p></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="bg-white p-8 rounded-xl shadow-lg border border-gray-100">
+                                <form onsubmit="event.preventDefault(); showToast('Message Sent! (Demo)', 'success'); this.reset();" class="space-y-4">
+                                    <div class="grid grid-cols-2 gap-4">
+                                        <div><label class="block text-xs font-bold text-gray-700 mb-1 uppercase">First Name</label><input type="text" required class="w-full bg-gray-50 border border-gray-200 rounded px-4 py-2 outline-none focus:border-kgsa-green"></div>
+                                        <div><label class="block text-xs font-bold text-gray-700 mb-1 uppercase">Last Name</label><input type="text" required class="w-full bg-gray-50 border border-gray-200 rounded px-4 py-2 outline-none focus:border-kgsa-green"></div>
+                                    </div>
+                                    <div><label class="block text-xs font-bold text-gray-700 mb-1 uppercase">Email Address</label><input type="email" required class="w-full bg-gray-50 border border-gray-200 rounded px-4 py-2 outline-none focus:border-kgsa-green"></div>
+                                    <div><label class="block text-xs font-bold text-gray-700 mb-1 uppercase">Message</label><textarea required rows="4" class="w-full bg-gray-50 border border-gray-200 rounded px-4 py-2 outline-none focus:border-kgsa-green"></textarea></div>
+                                    <button type="submit" class="w-full bg-kgsa-dark text-white font-bold py-3 rounded hover:bg-kgsa-green transition uppercase tracking-wider text-sm">Send Message</button>
+                                </form>
+                            </div>
+                        </div>
+                    `;
+
+                case 'donations':
+                    return `
+                        <div class="bg-kgsa-green py-20 text-center border-b border-kgsa-darkgreen text-white">
+                            <h1 class="text-4xl md:text-5xl font-heading font-bold uppercase tracking-wider mb-4">Support Our Girls</h1>
+                            <p class="max-w-2xl mx-auto text-lg opacity-90">Your contribution directly funds education, meals, and football equipment for girls in Kibera.</p>
+                        </div>
+                        <div class="max-w-4xl mx-auto px-6 py-16 text-center">
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
+                                <div class="border-2 border-gray-200 rounded-xl p-8 hover:border-kgsa-green cursor-pointer transition bg-white">
+                                    <h3 class="text-3xl font-bold text-kgsa-green mb-2">$25</h3>
+                                    <p class="text-gray-500 text-sm">Provides school supplies for one girl for a term.</p>
+                                </div>
+                                <div class="border-2 border-kgsa-green shadow-lg rounded-xl p-8 cursor-pointer transition bg-white relative transform md:-translate-y-4">
+                                    <span class="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-kgsa-green text-white px-3 py-1 text-xs font-bold rounded-full uppercase tracking-wider">Most Helpful</span>
+                                    <h3 class="text-3xl font-bold text-kgsa-green mb-2">$50</h3>
+                                    <p class="text-gray-500 text-sm">Covers football cleats, uniform, and training gear.</p>
+                                </div>
+                                <div class="border-2 border-gray-200 rounded-xl p-8 hover:border-kgsa-green cursor-pointer transition bg-white">
+                                    <h3 class="text-3xl font-bold text-kgsa-green mb-2">$100</h3>
+                                    <p class="text-gray-500 text-sm">Funds full tuition and meals for one month.</p>
+                                </div>
+                            </div>
+                            <button onclick="showToast('Payment gateway integration required for live transactions.', 'error')" class="bg-kgsa-gold text-kgsa-dark font-bold text-xl py-4 px-12 rounded-full hover:bg-yellow-400 transition uppercase tracking-wider shadow-lg">Donate Now Securely</button>
+                            <p class="text-sm text-gray-400 mt-6"><i class="fas fa-lock mr-1"></i> Secure payment processing provided by standard NGO gateways.</p>
+                        </div>
+                    `;
+
+                default:
+                    return `<div class="py-20 text-center"><h2 class="text-2xl font-bold">Content updating...</h2></div>`;
+            }
+        }
+
+    </script>
+</body>
+</html>
